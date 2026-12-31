@@ -1,0 +1,133 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Blightwing</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{position:fixed;inset:0;overflow:hidden;background:#17131f;color:#eee6d8;font:bold 15px "Courier New",monospace;touch-action:none}
+canvas{image-rendering:pixelated}#game{position:absolute;inset:0;width:100%;height:100%}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;gap:8px;overflow-y:auto;touch-action:pan-y;text-align:center;
+padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));background:repeating-conic-gradient(#241d31 0 25%,#1b1626 0 50%) 0/32px 32px}
+.screen>*{flex-shrink:0;width:100%;max-width:420px}
+button{font:inherit;color:inherit;background:#3b2f52;border:3px solid #8d74b8;padding:11px;min-height:46px}button:disabled{opacity:.45}
+.row{display:flex;gap:6px}.row button{flex:1;padding:8px 2px}
+#load img{height:62vh;object-fit:contain;image-rendering:pixelated}
+.hud{position:absolute;display:none}.play .hud{display:block}
+#info{left:10px;right:70px;top:calc(8px + env(safe-area-inset-top));text-shadow:2px 2px #000;pointer-events:none;white-space:pre}
+.hud button{border-radius:50%;width:74px;height:74px;right:calc(16px + env(safe-area-inset-right))}
+#buff{bottom:calc(112px + env(safe-area-inset-bottom))}#spin{bottom:calc(24px + env(safe-area-inset-bottom))}
+#quit{top:calc(8px + env(safe-area-inset-top));width:48px!important;height:48px!important}
+</style></head><body>
+<canvas id="game"></canvas>
+<div id="info" class="hud"></div>
+<div class="hud"><button id="quit">✕</button><button id="buff"></button><button id="spin"></button></div>
+<div id="menu" class="screen" hidden></div>
+<div id="load" class="screen"><h1>Blightwing</h1><img id="girl" alt=""><p id="prog">Loading…</p><button id="enter" disabled>Tap to start</button></div>
+<script>
+const $=id=>document.getElementById(id),R=Math.random,cv=$('game'),g=cv.getContext('2d');
+const COL={k:'#14101a',w:'#f1ece2',s:'#9a98a8',d:'#514a63',g:'#6aa65a',r:'#c8343c',y:'#f2c53d',v:'#8650aa',b:'#8b603c',f:'#e8b58c',o:'#b5734f',p:'#e0609a'};
+const ART={
+hero:'...hhhh... ...tttt... ..wttttw.. ..weffew.. qqwwffwwqq qqqwrrwqqq qq.wrrw.qq q..rrrr..q ...rrrr... ...f..f...',
+zombie:'...gggg... ...gkgk... ...gggg... .ggbbbb... ....bbbbgg ....bbbb.. ....d..d.. ....g..g..',
+skel:'...wwww... ...wkwk... ...wwww... ....ww..b. ..wwwwwwb. ....ww..b. ....w.w... ...w...w..',
+slime:'.......... .......... ...gggg... .gggggggg. .gkggggkg. gggggggggg gggggggggg .gggggggg.',
+knight:'...ssss.....s. ..skkkks....s. ..ssssss....s. .dssrrssd...s. ddsssrsssd..s. d.sssrss.ddyyy ..dsssssd...b. ..ddddddd..... ..ss...ss..... .sss...sss....',
+brute:'....bbbb.... ....ffff.... ....fkfk.... .ooffffffoo. ffffoffoffff ff.ffoofffff ff.ffoofffff ff..dddd..ff ....dddd.... ...ff..ff... ..off..ffo..',
+girl:'....bbb... ...bffb... ...fkfk... ...ffff... ..fppppf.. ..f.ff.f.. ...pppp... .ppppppp.. .ppp..ppp. ...f..f... ...w..w...',
+master:'....kkkk.... ....ffff.... ...kkkkkk... ....ffff.... .dddddddddd. ffdddyydddff ffdddddd ddff ff.dddddd.ff ff.kkkkkk.ff ...kkk.kkk.. ...kk...kk.. ..kkk...kkk.',
+bar:'dd......dd dd......dd ddssssssdd dd......dd dd......dd'};
+ART.master=ART.master.replace('dddddddd ddff','ddddddddddff');
+function make(name,map={}){const rows=ART[name].split(' '),c=document.createElement('canvas');c.width=Math.max(...rows.map(r=>r.length));c.height=rows.length;const x=c.getContext('2d');
+rows.forEach((r,j)=>[...r].forEach((ch,i)=>{const col=COL[map[ch]||ch];if(col){x.fillStyle=col;x.fillRect(i,j,1,1)}}));return c}
+const S={};for(const n in ART)S[n]=make(n);
+// name, sprite letter, color, price (0 = knight drop only)
+const COS=[['Knight Plume','t','r',0],['Oath Halo','h','r',0],['Iron Wings','q','s',0],['Gold Halo','h','y',80],['Ruby Eyes','e','r',100],['Dove Wings','q','w',140],['Crimson Robe','r','r',160],['Violet Robe','r','v',180],['Thorn Crest','t','g',200],['Void Wings','q','v',250]];
+const GEAR=['Knight Sword','Knight Helm','Knight Armor'],LEVELS=['Ashen Field','Iron Temple'];
+let save={coins:0,atk:0,hp:0,kills1:0,gear:[0,0,0],own:[],on:{},log:[]};
+try{save={...save,...JSON.parse(localStorage.getItem('blightwing'))}}catch{}
+const store=()=>{try{localStorage.setItem('blightwing',JSON.stringify(save))}catch{}};
+function hero(){const m={h:'w',t:'w',q:'k',e:'k',r:'w'};if(save.gear[2])m.r='s';if(save.gear[1])m.t='s';for(const i in save.on)if(save.on[i])m[COS[i][1]]=COS[i][2];return make('hero',m)}
+let W,H,Z,bg;
+function resize(){const v=window.visualViewport,w=v?v.width:innerWidth,h=v?v.height:innerHeight;Z=Math.min(w,h)/180;W=w/Z;H=h/Z;const d=Math.min(devicePixelRatio||1,2);cv.width=w*d;cv.height=h*d;g.setTransform(Z*d,0,0,Z*d,0,0);g.imageSmoothingEnabled=false}
+addEventListener('resize',resize);window.visualViewport&&visualViewport.addEventListener('resize',resize);resize();
+const A=480;
+function ground(l){const c=document.createElement('canvas');c.width=c.height=A;const x=c.getContext('2d'),f=(col,a,b,w,h)=>{x.fillStyle=col;x.fillRect(a|0,b|0,w,h)};
+f(l?'#34313c':'#26352b',0,0,A,A);
+if(l){for(let i=0;i<A;i+=24)for(let j=0;j<A;j+=24)if((i+j)%48)f('#3b3845',i,j,24,24);
+for(let i=0;i<26;i++){const a=R()*440,b=R()*440;f('#27465c',a,b,34,18);f('#111',a+6,b+7,22,3);f('#777',a+4,b+3,4,11);f('#777',a+26,b+3,4,11)}}
+else{for(let i=0;i<1400;i++)f(R()<.5?'#314637':'#1f2b25',R()*A,R()*A,2,3);for(let i=0;i<35;i++){const a=R()*460,b=R()*460;f('#161d19',a-2,b+13,16,3);f('#77757f',a,b+2,12,12);f('#77757f',a+2,b,8,2);f('#45434d',a+5,b+3,2,7);f('#45434d',a+3,b+5,6,2)}}
+return c}
+let G=null,joy=null,keys={};
+function start(l){G={l,t:0,x:240,y:240,max:100+save.hp*10,hp:100+save.hp*10,buff:0,bcd:0,spin:0,scd:0,atk:.8,flash:0,spawn:0,kills:0,foes:[],shots:[],boss:0,me:hero()};bg=ground(l);$('menu').hidden=true;document.body.className='play';joy=null}
+const d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const hurt=n=>{if(G)G.hp-=n*(1-(save.gear[1]?.15:0)-(save.gear[2]?.2:0))};
+function spawn(k){const a=R()*7,r=Math.hypot(W,H)/2+10,hp={zombie:25,skel:22,slime:30,brute:70,girl:30,bar:45,knight:1400,master:2400}[k];
+G.foes.push({k,x:Math.max(10,Math.min(470,G.x+Math.cos(a)*r)),y:Math.max(10,Math.min(470,G.y+Math.sin(a)*r)),hp,t:R()*10,dx:Math.cos(a+3),dy:Math.sin(a+3),cd:3,mode:'',m:0,n:0})}
+function toward(f,p,v,dt){const d=d2(f,p)||1,s=Math.min(v*dt,d);f.x+=(p.x-f.x)/d*s;f.y+=(p.y-f.y)/d*s}
+function update(dt){const G0=G;G.t+=dt;for(const k of['buff','bcd','spin','scd','flash'])G[k]=Math.max(0,G[k]-dt);
+let mx=(keys.d?1:0)-(keys.a?1:0),my=(keys.s?1:0)-(keys.w?1:0);if(joy){mx=(joy.x-joy.ox)/30;my=(joy.y-joy.oy)/30}
+const m=Math.max(1,Math.hypot(mx,my));G.x=Math.max(8,Math.min(472,G.x+mx/m*68*dt));G.y=Math.max(8,Math.min(472,G.y+my/m*68*dt));
+if(G.t<60&&(G.spawn-=dt)<0){G.spawn=1.3-G.t/90;const n=R();spawn(G.l?(n<.5?'brute':n<.8?'girl':'bar'):(n<.5?'zombie':n<.75?'skel':'slime'))}
+if(G.t>=60&&!G.boss){G.boss=1;spawn(G.l?'master':'knight')}
+const dmg=(10+save.atk*2)*(save.gear[0]?1.8:1)*(G.buff>0?1.5:1);
+let hit=0,r=30;if((G.atk-=dt)<=0){G.atk=.8;G.flash=.15;hit=dmg}
+if(G.spin>0){const n=Math.ceil(G.spin/.25);if(n!==G.sn){G.sn=n;hit+=dmg*2.5;r=36}}
+for(const f of G.foes){f.t+=dt;const d=d2(f,G),boss=f.k==='knight'||f.k==='master';
+if(hit&&d<r+(boss?10:0))f.hp-=hit;if(f.hp<=0)continue;
+if(f.k==='zombie')toward(f,G,22,dt);
+if(f.k==='brute')toward(f,G,19,dt);
+if(f.k==='girl')toward(f,G,54,dt);
+if(f.k==='slime'&&f.t%1.6>1.15)toward(f,G,75,dt);
+if(f.k==='skel'){if(d>90)toward(f,G,22,dt);if((f.cd-=dt)<0){f.cd=2.5;G.shots.push({x:f.x,y:f.y,dx:(G.x-f.x)/d*60,dy:(G.y-f.y)/d*60,t:4})}}
+if(f.k==='bar'&&f.t%10<5){f.x+=f.dx*55*dt;f.y+=f.dy*55*dt;if(f.x<8||f.x>472){f.dx*=-1;f.x=Math.max(8,Math.min(472,f.x))}if(f.y<8||f.y>472){f.dy*=-1;f.y=Math.max(8,Math.min(472,f.y))}}
+if(f.k==='knight'){if(f.mode){if((f.m-=dt)<=0){if(d2(f.aim,G)<f.ar)hurt(f.mode==='swing'?30:40);f.mode='';f.cd=2.5}}
+else{toward(f,G,24,dt);if((f.cd-=dt)<0){f.mode=R()<.5?'swing':'stab';f.m=1;f.ar=f.mode==='swing'?55:20;f.aim=f.mode==='swing'?{x:f.x,y:f.y}:{x:G.x,y:G.y}}}}
+if(f.k==='master'){if(f.mode==='spin'){toward(f,G,42,dt);f.m-=dt;if(d<34&&(f.n-=dt)<0){f.n=.6;hurt(10)}if(f.m<=0){f.mode='';f.cd=3}}
+else{toward(f,G,22,dt);if((f.cd-=dt)<0){f.throws=(f.throws||0)+1;if(f.throws%4===0){f.mode='spin';f.m=20}else{f.cd=2.2;G.shots.push({bomb:1,sx:f.x,sy:f.y,x:G.x,y:G.y,t:1.3})}}}}
+if(d<(boss?16:10)&&f.mode!=='spin')hurt((f.k==='brute'?22:f.k==='bar'?18:12)*dt)}
+G.foes=G.foes.filter(f=>{if(f.hp>0)return 1;G.kills++;if(f.k==='knight'||f.k==='master')G.won=1});
+G.shots=G.shots.filter(s=>{s.t-=dt;if(s.bomb){if(s.t>0)return 1;if(d2(s,G)<28)hurt(24);return 0}s.x+=s.dx*dt;s.y+=s.dy*dt;if(d2(s,G)<7){hurt(8);return 0}return s.t>0});
+if(G0.won)end(true);else if(G0.hp<=0)end(false)}
+function end(won){let pay=Math.floor(G.kills/10)+(won?40:0),loot=[];
+if(won&&!G.l){save.kills1++;const i=R()<.3025?0:R()<.5?1:R()<.9?2:-1;if(i>=0){save.gear[i]=1;loot.push(GEAR[i])}
+if(R()<.1025){const c=R()*3|0;if(save.own.includes(c)){pay+=100;loot.push('duplicate '+COS[c][0]+' (+100)')}else{save.own.push(c);loot.push(COS[c][0])}}}
+save.coins+=pay;const msg=`${won?'Won':'Lost'} ${LEVELS[G.l]}: ${G.t|0}s, ${G.kills} kills, +${pay} coins ${loot.join(', ')}`;
+save.log=[msg,...save.log].slice(0,12);store();G=null;document.body.className='';menu('runs',msg)}
+function circle(x,y,r,col,fill){g.beginPath();g.arc(x,y,r,0,7);g.strokeStyle=g.fillStyle=col;g.lineWidth=2;if(fill){g.globalAlpha=.25;g.fill();g.globalAlpha=1}g.stroke()}
+function img(s,x,y,sc=1.6,a=0){g.save();g.translate(Math.round(x),Math.round(y));g.rotate(a);g.drawImage(s,-s.width*sc/2,-s.height*sc/2,s.width*sc,s.height*sc);g.restore()}
+function draw(){g.fillStyle='#0d0b12';g.fillRect(0,0,W,H);
+const cx=Math.round(W<A?Math.max(0,Math.min(A-W,G.x-W/2)):(A-W)/2),cy=Math.round(H<A?Math.max(0,Math.min(A-H,G.y-H/2)):(A-H)/2);
+g.save();g.translate(-cx,-cy);g.drawImage(bg,0,0);
+if(G.flash)circle(G.x,G.y,30,save.gear[0]?'#f2c53d':'#fff');if(G.spin)circle(G.x,G.y,36,'#f2c53d',1);
+for(const s of G.shots)if(s.bomb){const p=1-s.t/1.3;circle(s.x,s.y,28,'#e44',1);img(S.bar,s.sx+(s.x-s.sx)*p,s.sy+(s.y-s.sy)*p-Math.sin(p*3.14)*60,1.7,p*9)}else circle(s.x,s.y,2,'#fff',1);
+for(const f of G.foes){const boss=f.k==='knight'||f.k==='master';
+if(f.k==='knight'&&f.mode)circle(f.aim.x,f.aim.y,f.ar,'#e44',1);
+if(f.mode==='spin'){circle(f.x,f.y,34,'#e44',1);img(S.bar,f.x+Math.cos(f.t*9)*24,f.y+Math.sin(f.t*9)*24,2,f.t*9)}
+img(S[f.k],f.x,f.y,boss?3:f.k==='brute'?2:1.6,f.k==='bar'&&f.t%10<5?f.t*8:0);
+if(boss){g.fillStyle='#000';g.fillRect(f.x-25,f.y-28,50,4);g.fillStyle='#e44';g.fillRect(f.x-25,f.y-28,50*f.hp/(f.k==='knight'?1400:2400),4)}}
+img(G.me,G.x,G.y);if(save.gear[0]){g.fillStyle='#ddd';g.fillRect(G.x+9,G.y-10,2,14);g.fillStyle='#f2c53d';g.fillRect(G.x+7,G.y+4,6,2)}
+g.restore();if(joy){circle(joy.ox,joy.oy,30,'#fff');circle(joy.x,joy.y,10,'#fff',1)}
+$('info').textContent=`HP ${Math.max(0,G.hp|0)}/${G.max}\n${G.t|0}s  Kills ${G.kills}`;
+for(const[id,n,cd]of[['buff','Power',G.bcd],['spin','Spin',G.scd]]){$(id).textContent=cd?Math.ceil(cd):n;$(id).disabled=cd>0}}
+function menu(tab='levels',note=''){const m=$('menu');m.hidden=false;m.innerHTML=`<h1>Blightwing</h1><p>${save.coins} coins</p><p>${note}</p><div class="row"></div>`;
+const add=(tag,text,fn,off,box=m)=>{const e=document.createElement(tag);e.textContent=text;e.onclick=fn;e.disabled=off;box.append(e);return e};
+for(const[t,n]of[['levels','Play'],['runs','Past runs'],['char','Character']])add('button',n,()=>menu(t),0,m.querySelector('.row'));
+if(tab==='levels'){add('button','Level 1: Ashen Field',()=>start(0));const lock=save.kills1<3;add('button',lock?`Level 2 locked: beat the knight ${save.kills1}/3`:'Level 2: Iron Temple',()=>start(1),lock);add('p','Drag anywhere to move. Attacks are automatic. The boss arrives after 60 seconds.')}
+if(tab==='runs')(save.log.length?save.log:['No runs yet. Play your first one.']).forEach(t=>add('p',t));
+if(tab==='char'){const p=hero();p.style.cssText='width:120px;height:120px';m.append(p);
+for(const[k,n]of[['atk','Attack'],['hp','Health']]){const l=save[k],c=25*(l+1)**2;add('button',`${n} ${l}/10, ${c} coins`,()=>{save.coins-=c;save[k]++;store();menu('char')},l>=10||save.coins<c)}
+add('p','Gear: '+(GEAR.filter((_,i)=>save.gear[i]).join(', ')||'none yet'));
+COS.forEach(([n,,,price],i)=>{const have=save.own.includes(i);add('button',`${n}: ${save.on[i]?'wearing':have?'wear':price?price+' coins':'knight drop'}`,()=>{if(have){const on=!save.on[i];COS.forEach((c,j)=>{if(c[1]===COS[i][1])save.on[j]=0});save.on[i]=on}else{save.coins-=price;save.own.push(i)}const y=m.scrollTop;store();menu('char');m.scrollTop=y},!have&&(!price||save.coins<price))})}}
+cv.addEventListener('pointerdown',e=>{if(!joy){const x=e.clientX/Z,y=e.clientY/Z;joy={id:e.pointerId,ox:x,oy:y,x,y};cv.setPointerCapture(e.pointerId)}});
+cv.addEventListener('pointermove',e=>{if(joy&&joy.id===e.pointerId){joy.x=e.clientX/Z;joy.y=e.clientY/Z}});
+for(const n of['pointerup','pointercancel'])cv.addEventListener(n,e=>{if(joy&&joy.id===e.pointerId)joy=null});
+const buff=()=>{if(G&&!G.bcd){G.buff=10;G.bcd=20}},spin=()=>{if(G&&!G.scd){G.spin=.75;G.sn=0;G.scd=8}};
+$('buff').onpointerdown=buff;$('spin').onpointerdown=spin;$('quit').onclick=()=>G&&end(false);
+addEventListener('keydown',e=>{keys[e.key]=1;if(e.key==='j')buff();if(e.key==='k')spin()});addEventListener('keyup',e=>keys[e.key]=0);
+addEventListener('blur',()=>{keys={};joy=null});document.addEventListener('contextmenu',e=>e.preventDefault());
+let last=0;function loop(now){const dt=Math.min((now-last)/1000,.05);last=now;if(G&&!document.hidden){update(dt);if(G)draw()}requestAnimationFrame(loop)}requestAnimationFrame(loop);
+const girls=[];let shown=0;
+Promise.all([1,2,3,4].map(n=>new Promise(done=>{const i=new Image();i.onload=()=>{girls.push(i.src);done()};i.onerror=done;i.src=`loading/${n}.jpg`}))).then(()=>{
+$('prog').textContent='Ready';$('enter').disabled=false;const next=()=>{$('girl').src=girls.length?girls[shown++%girls.length]:'icon.png'};next();setInterval(()=>{if(!$('load').hidden)next()},2500)});
+$('load').style.zIndex=2;$('enter').onclick=()=>{$('load').hidden=true;$('load').style.display='none';menu()};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
